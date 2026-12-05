@@ -85,6 +85,19 @@ describe("native Claude thread settings", () => {
     expect(permissionSettings(turnStart, planned)).toEqual(full);
   });
 
+  it.each([
+    ["manual with only on-request", "default", { approvalPolicy: "on-request" }],
+    ["manual with only a reviewer", "default", { approvalsReviewer: "auto_review" }],
+    ["auto with an unknown reviewer", "auto", { approvalPolicy: "on-request", approvalsReviewer: "unknown" }],
+    ["auto with never and an automated reviewer", "auto", { approvalPolicy: "never", approvalsReviewer: "auto_review" }],
+    ["auto with a granular policy and an automated reviewer", "auto", { approvalPolicy: { granular: {} }, approvalsReviewer: "guardian_subagent" }],
+    ["auto with a read-only sandbox", "auto", { approvalPolicy: "on-request", sandboxPolicy: { type: "readOnly" } }],
+    ["auto with an unknown permissions profile", "auto", { approvalPolicy: "on-request", permissions: ":custom" }],
+    ["auto with conflicting sandbox fields", "auto", { approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandboxPolicy: { type: "workspaceWrite" }, permissions: ":danger-full-access" }],
+  ] as const)("uses manual approval for %s", (_label, permissionMode, params) => {
+    expect(permissionSettings(params, { permissionMode, plan: false }).permissionMode).toBe("default");
+  });
+
   it("follows native /goal: set, goal_status updates, clear", () => {
     const at = (second: number) => `2026-09-23T00:00:${String(second).padStart(2, "0")}.000Z`;
     const set = [

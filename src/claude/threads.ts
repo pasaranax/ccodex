@@ -1163,9 +1163,13 @@ export class ClaudeThreads {
   }
 
   private async startThread(connection: Connection, params: JsonObject): Promise<JsonObject> {
-    await this.models().catch(() => undefined);
+    const cwd = params.cwd ?? process.cwd();
+    const [, permissionMode] = await Promise.all([
+      this.models().catch(() => undefined),
+      this.initialPermissionMode(connection, params, cwd),
+    ]);
     const settings = this.settingsFrom(params, {
-      cwd: params.cwd ?? process.cwd(), model: this.defaultModel, effort: null, fast: false, permissionMode: "default", plan: false,
+      cwd, model: this.defaultModel, effort: null, fast: false, permissionMode, plan: false,
     });
     const session = this.create(settings);
     const threadId = session.threadId;
@@ -1176,6 +1180,30 @@ export class ClaudeThreads {
     this.gateway.titles.track(threadId);
     this.prewarm(session);
     return { thread, ...this.settingsResponse(settings) };
+  }
+
+  /** A mobile draft may omit approvals and leave Codex to use the user's saved choice. */
+  private async initialPermissionMode(connection: Connection, params: JsonObject, cwd: string): Promise<PermissionMode> {
+    if (params.approvalsReviewer != null || (params.approvalPolicy != null && params.approvalPolicy !== "on-request")) return "default";
+    // config/read resolves directory layers, but does not accept a draft's config overrides.
+    const approvalOverrides = Object.keys(params.config ?? {}).some((key) =>
+      /^(?:approval_policy|approvals_reviewer|default_permissions|permissions|profiles?|sandbox_mode|sandbox_workspace_write)(?:\.|$)/u.test(key)
+      || key === "features" || key.startsWith("features.guardian"),
+    );
+    if (approvalOverrides) return "default";
+    try {
+      const { config, origins }: JsonObject = await connection.upstream.request("config/read", { cwd });
+      if (origins?.approvals_reviewer?.name?.type !== "user" || config?.approval_policy !== "on-request" || config.sandbox_mode !== "workspace-write"
+        || config.profile != null || config.default_permissions != null || config.sandbox_workspace_write?.network_access === true) return "default";
+      const { permissionMode } = permissionSettings({
+        approvalPolicy: config.approval_policy, approvalsReviewer: config.approvals_reviewer,
+      }, { permissionMode: "default", plan: false });
+      if (permissionMode !== "auto") return "default";
+      const { requirements }: JsonObject = await connection.upstream.request("configRequirements/read", {});
+      return requirements === null ? "auto" : "default";
+    } catch {
+      return "default";
+    }
   }
 
   /**

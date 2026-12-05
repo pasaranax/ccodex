@@ -590,6 +590,69 @@ describe("gateway (black box: fake stock + fake Claude)", () => {
     ]);
   });
 
+  it.each([
+    ["omitted", {}],
+    ["null", { approvalsReviewer: null }],
+  ])("keeps Approve for me on the first Claude turn when the reviewer is %s", async (_label, reviewer) => {
+    const started = await client.request("thread/start", {
+      model: CLAUDE, cwd: "/work", approvalPolicy: "on-request", approvalsReviewer: "guardian_subagent", permissions: ":workspace",
+    });
+    const threadId = started.thread.id;
+    expect(started).toMatchObject({ approvalsReviewer: "auto_review", sandbox: { type: "workspaceWrite", networkAccess: false } });
+
+    await client.turn(threadId, "this needs approval", { approvalPolicy: "on-request", permissions: ":workspace", ...reviewer });
+
+    const transcript = readFileSync(join(gateway.config.claudeHome, "projects", "-work", `${threadId}.jsonl`), "utf8");
+    const firstUser = transcript.trim().split("\n").map((line) => JSON.parse(line)).find((record) => record.type === "user");
+    expect(firstUser).toMatchObject({ permissionMode: "auto" });
+    expect(client.messages.some((message) => message.method === "item/commandExecution/requestApproval")).toBe(false);
+    expect(client.notifications("thread/settings/updated", threadId)).toHaveLength(0);
+  });
+
+  it.each([
+    { label: "saved workspace auto review", sandbox: "workspace-write", start: {}, turn: {}, reviewer: "auto_review", mode: "auto" },
+    { label: "manual review at creation", sandbox: "workspace-write", start: { approvalsReviewer: "user" }, turn: {}, reviewer: "user", mode: "default" },
+    { label: "manual review on the first turn", sandbox: "workspace-write", start: {}, turn: { approvalsReviewer: "user" }, reviewer: "auto_review", mode: "default" },
+    { label: "read-only default sandbox", sandbox: "read-only", start: {}, turn: {}, reviewer: "user", mode: "default" },
+    { label: "approval override in request config", sandbox: "workspace-write", start: { config: { approvals_reviewer: "user" } }, turn: {}, reviewer: "user", mode: "default" },
+  ])("starts a Claude thread with $label", async ({ sandbox, start, turn, reviewer, mode }) => {
+    await client.request("config/batchWrite", {
+      edits: Object.entries({ approval_policy: "on-request", approvals_reviewer: "auto_review", sandbox_mode: sandbox })
+        .map(([keyPath, value]) => ({ keyPath, value, mergeStrategy: "replace" })),
+    });
+    const started = await client.request("thread/start", {
+      model: CLAUDE, cwd: "/work", config: { "features.realtime_conversation": true }, ...start,
+    });
+    expect(started.approvalsReviewer).toBe(reviewer);
+    await client.turn(started.thread.id, "this needs approval", turn);
+
+    const transcript = readFileSync(join(gateway.config.claudeHome, "projects", "-work", `${started.thread.id}.jsonl`), "utf8");
+    const firstUser = transcript.trim().split("\n").map((line) => JSON.parse(line)).find((record) => record.type === "user");
+    expect(firstUser).toMatchObject({ permissionMode: mode });
+    expect(client.messages.some((message) => message.method === "item/commandExecution/requestApproval")).toBe(mode === "default");
+  });
+
+  it("applies explicit approval switches in an open Claude thread", async () => {
+    const threadId = await claudeThread();
+    await client.turn(threadId, "hello");
+
+    const reported = () => client.notifications("thread/settings/updated", threadId).at(-1)?.params.threadSettings;
+    const asked: string[] = [];
+    client.onRequest = (message) => { asked.push(message.method); return { decision: "accept" }; };
+
+    await client.request("thread/settings/update", { threadId, approvalPolicy: "on-request", approvalsReviewer: "auto_review" });
+    expect(reported()).toMatchObject({ approvalsReviewer: "auto_review", sandboxPolicy: { type: "workspaceWrite", networkAccess: false } });
+    await client.turn(threadId, "this needs approval");
+    expect(asked).toEqual([]);
+
+    await client.request("thread/settings/update", { threadId, approvalsReviewer: "user" });
+    expect(reported()).toMatchObject({ approvalsReviewer: "user" });
+    await client.turn(threadId, "this needs approval", { approvalPolicy: "on-request" });
+    expect(asked).toEqual(["item/commandExecution/requestApproval"]);
+    const { thread } = await client.request("thread/read", { threadId, includeTurns: true });
+    expect(itemsOf(thread.turns).at(-1)).toBe("agent:approval allow");
+  });
+
   it("follows Desktop's approval toggle on a Claude thread (ask / full access / approve for me)", async () => {
     const { thread } = await client.request("thread/start", { model: "claude:claude-haiku-4-5-20251001", cwd: "/work" });
     const threadId = thread.id;

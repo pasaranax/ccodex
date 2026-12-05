@@ -41,15 +41,28 @@ export interface CodexPermissions {
   readonly activePermissionProfile: { id: string; extends: null };
 }
 
-/** Codex permission fields (thread/start, turn/start, settings/update) → Claude permission mode; undefined = none sent. */
+/** Codex permission fields (thread/start, turn/start, settings/update) → Claude permission mode; undefined keeps the current mode. */
 function chosenPermissionMode(params: JsonObject, current: PermissionMode): PermissionMode | undefined {
-  const sandbox = params.sandboxPolicy?.type ?? params.sandbox ?? params.permissions;
-  const fullAccess = sandbox === "dangerFullAccess" || sandbox === "danger-full-access" || sandbox === ":danger-full-access";
-  if (params.approvalsReviewer && params.approvalsReviewer !== "user") return "auto";
-  if (params.approvalPolicy === "never") return fullAccess ? "bypassPermissions" : "dontAsk";
-  if (params.approvalPolicy !== undefined && params.approvalPolicy !== null) return "default";
+  const { approvalPolicy, approvalsReviewer } = params;
+  const sandboxes = [
+    params.sandboxPolicy?.type ?? params.sandboxPolicy, params.sandbox?.type ?? params.sandbox, params.permissions,
+  ].filter((sandbox) => sandbox != null);
+  const isFullAccess = (sandbox: unknown) => sandbox === "dangerFullAccess" || sandbox === "danger-full-access" || sandbox === ":danger-full-access";
+  const fullAccess = sandboxes.some(isFullAccess);
+  if (fullAccess && !sandboxes.every(isFullAccess)) return "default";
+  const workspace = sandboxes.every((sandbox) => sandbox === "workspaceWrite" || sandbox === "workspace-write" || sandbox === ":workspace");
+
+  if (approvalsReviewer != null && approvalsReviewer !== "user") {
+    const knownReviewer = approvalsReviewer === "auto_review" || approvalsReviewer === "guardian_subagent";
+    const autoPolicy = approvalPolicy === "on-request" || (approvalPolicy == null && current === "auto");
+    return knownReviewer && workspace && autoPolicy ? "auto" : "default";
+  }
+  // An on-request policy is shared by manual and automatic review. A partial update can keep an existing auto choice.
+  if (approvalPolicy === "on-request" && approvalsReviewer == null && workspace && current === "auto") return undefined;
+  if (approvalPolicy === "never") return fullAccess ? "bypassPermissions" : "dontAsk";
+  if (approvalPolicy != null) return "default";
   if (fullAccess) return "bypassPermissions";
-  if (params.approvalsReviewer === "user" && current === "auto") return "default";
+  if (current === "auto" && (approvalsReviewer === "user" || !workspace)) return "default";
   return undefined;
 }
 

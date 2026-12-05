@@ -268,7 +268,11 @@ const handlers = {
     for (const edit of params.edits) config[edit.keyPath] = edit.value;
     return { status: "ok", version: "v", filePath: "/fake/config.toml", overriddenMetadata: null };
   },
-  "config/read": () => ({ config: { ...config }, origins: {} }),
+  "config/read": () => ({
+    config: { ...config },
+    origins: Object.fromEntries(Object.keys(config).map((key) => [key, { name: { type: "user", file: "/fake/config.toml" }, version: "v" }])),
+  }),
+  "configRequirements/read": () => ({ requirements: null }),
   "test/config": () => ({ config: { ...config } }),
   // Test hooks.
   "test/threads": () => ({ threads: [...threads.values()].map((thread) => ({ ...thread, subscribers: thread.subscribers.size })) }),
