@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 jobs:
-  darwin-source:
+  relay-source:
     runs-on: ubuntu-22.04
     outputs:
       reuse: ${{ steps.source.outputs.reuse }}
@@ -29,13 +29,13 @@ jobs:
         with:
           fetch-depth: 0
       - id: source
-        # Reuse the verified binary while its source and toolchain match v0.5.20-pasaranax.3.
+        # Reuse the verified binaries while all build inputs match v0.5.24-pasaranax.3.
         run: |
-          if git diff --quiet 2c2135277e43d91b7a53542c227dc1aa9f8cee74 HEAD -- relay rust-toolchain.toml scripts/build-relay.sh; then
+          if git diff --quiet 81428c8032866c3c006890d3d62eef4e43d7c1c4 HEAD -- relay rust-toolchain.toml scripts/build-relay.sh scripts/build-linux-relay.sh release/Dockerfile.relay; then
             echo 'reuse=true' >> "$GITHUB_OUTPUT"
           fi
   relay:
-    needs: darwin-source
+    needs: relay-source
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +43,7 @@ jobs:
           - { runner: macos-26, target: aarch64-apple-darwin, package: relay-darwin-arm64 }
           - { runner: ubuntu-22.04-arm, target: aarch64-unknown-linux-gnu, package: relay-linux-arm64-gnu }
           - { runner: ubuntu-22.04, target: x86_64-unknown-linux-gnu, package: relay-linux-x64-gnu }
-    runs-on: ${{ matrix.package == 'relay-darwin-arm64' && needs.darwin-source.outputs.reuse == 'true' && 'ubuntu-22.04' || matrix.runner }}
+    runs-on: ${{ matrix.package == 'relay-darwin-arm64' && needs.relay-source.outputs.reuse == 'true' && 'ubuntu-22.04' || matrix.runner }}
     env:
       CARGO_INCREMENTAL: "0"
     steps:
@@ -53,27 +53,35 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
-      - name: Restore published macOS relay for identical build inputs
-        if: matrix.package == 'relay-darwin-arm64' && needs.darwin-source.outputs.reuse == 'true'
+      - name: Restore published relay for identical build inputs
+        if: needs.relay-source.outputs.reuse == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELAY_PACKAGE: ${{ matrix.package }}
         run: |
           set -eu
-          archive=pasaranax-ccodex-relay-darwin-arm64-0.5.20-pasaranax.3.tgz
-          gh release download v0.5.20-pasaranax.3 --repo pasaranax/ccodex --pattern "$archive" --dir "$RUNNER_TEMP"
-          printf '%s  %s\n' 3159d551fc333e2b5b3d00312cfe3b6394709d0a7b788cf8ceaded1103c4cd1c "$RUNNER_TEMP/$archive" | sha256sum -c -
-          mkdir -p packages/relay-darwin-arm64/bin
-          tar -xzf "$RUNNER_TEMP/$archive" -C packages/relay-darwin-arm64 --strip-components=1 package/bin/ccodex-relay
-          file packages/relay-darwin-arm64/bin/ccodex-relay | grep -E 'Mach-O.*arm64'
+          case "$RELAY_PACKAGE" in
+            relay-darwin-arm64) sha=917ad541e497de4bb653a873580c7a43ff432e105dcba90a70ff36bc48ff57e1; format='Mach-O.*arm64' ;;
+            relay-linux-arm64-gnu) sha=3a25e02dddfea37f2110be4513ea40b968c813b167ce15cd166963f1375ac0df; format='ELF.*ARM aarch64' ;;
+            relay-linux-x64-gnu) sha=693b570e5eba66de71bb36d015f2f4b1bf3ad7acfeb2d5e39cd771a105a56672; format='ELF.*x86-64' ;;
+            *) exit 1 ;;
+          esac
+          version=0.5.24-pasaranax.3
+          archive="pasaranax-ccodex-$RELAY_PACKAGE-$version.tgz"
+          gh release download "v$version" --repo pasaranax/ccodex --pattern "$archive" --dir "$RUNNER_TEMP"
+          printf '%s  %s\n' "$sha" "$RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "packages/$RELAY_PACKAGE/bin"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "packages/$RELAY_PACKAGE" --strip-components=1 package/bin/ccodex-relay
+          file "packages/$RELAY_PACKAGE/bin/ccodex-relay" | grep -E "$format"
       # The binary carries no package version: while the relay's sources are unchanged, a release reuses it.
       - uses: actions/cache@v4
-        if: matrix.package != 'relay-darwin-arm64' || needs.darwin-source.outputs.reuse != 'true'
+        if: needs.relay-source.outputs.reuse != 'true'
         id: bin
         with:
           path: packages/${{ matrix.package }}/bin/ccodex-relay
           key: relay-bin-${{ matrix.target }}-${{ hashFiles('relay/Cargo.toml', 'relay/Cargo.lock', 'relay/src/**', 'relay/vendor/**', 'release/Dockerfile.relay', 'scripts/build-relay.sh', 'scripts/build-linux-relay.sh') }}${{ matrix.package == 'relay-darwin-arm64' && hashFiles('rust-toolchain.toml') || '' }}
       - uses: docker/setup-buildx-action@v3
-        if: matrix.package != 'relay-darwin-arm64' && steps.bin.outputs.cache-hit != 'true'
+        if: matrix.package != 'relay-darwin-arm64' && needs.relay-source.outputs.reuse != 'true' && steps.bin.outputs.cache-hit != 'true'
       - uses: actions/cache@v4
         if: runner.os == 'macOS' && steps.bin.outputs.cache-hit != 'true'
         with:
@@ -90,7 +98,7 @@ jobs:
           CCODEX_RELAY_TARGET: ${{ matrix.target }}
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: ./scripts/build-relay.sh
-      - if: matrix.package != 'relay-darwin-arm64' && steps.bin.outputs.cache-hit != 'true'
+      - if: matrix.package != 'relay-darwin-arm64' && needs.relay-source.outputs.reuse != 'true' && steps.bin.outputs.cache-hit != 'true'
         run: ./scripts/build-linux-relay.sh "${{ matrix.target }}" "${{ matrix.package }}"
       - run: node release/verify-packages.mjs --target "${{ matrix.package }}"
       - run: packages/${{ matrix.package }}/bin/ccodex-relay --help
