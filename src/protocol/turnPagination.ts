@@ -82,9 +82,11 @@ export function finalAgentItem(turn: Turn): ThreadItem | undefined {
     ?? (turn.status === "inProgress" ? undefined : agent.findLast((item) => item.type === "agentMessage" && item.phase === null));
 }
 
-/** `itemsView: "summary"`: the first user message and the final agent message, in rollout order. Stock's live view of a running turn shows its latest agent message regardless of phase. */
+/** Keep the opening message or heartbeat card and the final answer in rollout order. */
 export function summaryItems(turn: Turn): ThreadItem[] {
-  const first = turn.items.find((item) => item.type === "userMessage");
+  const first = turn.items.find((item) => item.type === "userMessage"
+    || item.type === "functionCallOutput" && item.namespace === "codex_app" && item.name === "automation_update");
+  // Stock's live summary shows its latest agent message regardless of phase.
   const final = turn.status === "inProgress" ? turn.items.findLast((item) => item.type === "agentMessage") : finalAgentItem(turn);
   return turn.items.filter((item) => item === first || item === final);
 }

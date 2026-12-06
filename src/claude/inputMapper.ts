@@ -60,6 +60,30 @@ export function normalizeUserInput(input: readonly UserInput[]): UserInput[] {
     : item);
 }
 
+const HEARTBEAT_GUIDANCE = /^<heartbeat_instructions>\n[\s\S]*?\n<\/heartbeat_instructions>\n\n(?=<heartbeat>)/u;
+
+/** Recover the scheduler's record from either the old prompt or the Claude prompt with app guidance. */
+export function heartbeatRecord(text: string): string | undefined {
+  const record = text.replace(HEARTBEAT_GUIDANCE, "");
+  const body = record.trim();
+  if (body.startsWith("<heartbeat>") && body.endsWith("</heartbeat>")
+    && ["automation_id", "current_time_iso", "instructions"].every((tag) => body.includes(`<${tag}>`) && body.includes(`</${tag}>`))) {
+    return record;
+  }
+}
+
+/** Since Codex 0.174 the scheduler supplies the task and notification rules as separate context entries. */
+export function heartbeatPrompt(params: JsonObject): string | undefined {
+  if (typeof params.turnTrigger !== "string" || !params.turnTrigger.startsWith("automation_heartbeat_")) return;
+  const context = params.additionalContext;
+  const run = context?.automation_run;
+  if (run?.kind !== "untrusted" || typeof run.value !== "string" || heartbeatRecord(run.value) !== run.value) return;
+  const guidance = context.heartbeat_instructions;
+  return guidance?.kind === "application" && typeof guidance.value === "string" && guidance.value
+    ? `<heartbeat_instructions>\n${guidance.value}\n</heartbeat_instructions>\n\n${run.value}`
+    : run.value;
+}
+
 /**
  * A turn's input. Desktop delivers a message another thread sent (`send_message_to_thread`, a new thread's first
  * prompt) as the turn's `toolOutput` with no input: Claude has no tool call to answer, so it gets the output as the
@@ -88,9 +112,12 @@ const DELEGATION = /^<codex_delegation>[\s\S]*<\/codex_delegation>$/u;
  */
 export function promptItem(id: string, clientId: string | null, input: UserInput[]): ThreadItem {
   const [only] = input;
-  const text = input.length === 1 && only?.type === "text" ? only.text.trim() : "";
-  return DELEGATION.test(text)
-    ? { type: "functionCallOutput", id, name: "send_message_to_thread", namespace: "codex_app", output: text }
+  const text = input.length === 1 && only?.type === "text" ? only.text : "";
+  const heartbeat = heartbeatRecord(text);
+  // Desktop recognizes the old automation tool output as a heartbeat card even when loading history.
+  if (heartbeat) return { type: "functionCallOutput", id, name: "automation_update", namespace: "codex_app", output: heartbeat };
+  return DELEGATION.test(text.trim())
+    ? { type: "functionCallOutput", id, name: "send_message_to_thread", namespace: "codex_app", output: text.trim() }
     : { type: "userMessage", id, clientId, content: input };
 }
 

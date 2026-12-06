@@ -1,5 +1,6 @@
 /** Owns the constant-memory reduction of native transcript records into thread header fields. */
 import { DELEGATION_OFF, DELEGATION_ON } from "../delegation.js";
+import { heartbeatRecord } from "../inputMapper.js";
 import { isChainRecord, type TranscriptRecord, type UserRecord } from "./records.js";
 
 export interface TranscriptHeader {
@@ -80,6 +81,7 @@ export function startsTurn(record: UserRecord, subagentPromptUuid?: string): boo
   if (record.origin?.kind === "human") return true;
   if (record.origin !== undefined || !userText(record)) return false;
   const text = userText(record);
+  if (heartbeatRecord(text)) return true;
   const command = slashCommand(text);
   // The SDK's setModel records a model switch as `/model <name>`: a setting, not a turn; so is clearing a goal.
   if (command) return !/^\/(?:model(?:\s|$)|goal clear$)/u.test(command);

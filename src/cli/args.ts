@@ -108,8 +108,8 @@ export function classifyInvocation(args: readonly string[], config: Config): Inv
   const appArgs = args.slice(appServerIndex + 1);
   const daemonIndex = appArgs.indexOf("daemon");
   if (daemonIndex >= 0) return daemonInvocation(appArgs.slice(daemonIndex + 1));
-  // Desktop (26.1021+) reads its startup requirements with `--print-startup-config` before it starts.
-  if (appArgs.some(printsAndExits)) return { kind: "delegate" };
+  // Desktop uses stock's one-shot startup config and OAuth helpers before starting the server.
+  if (appArgs.some(printsAndExits) || appArgs.includes("--startup-oauth")) return { kind: "delegate" };
 
   if (appArgs.includes("proxy")) {
     const configuredSocket = optionValue(appArgs, "--sock");

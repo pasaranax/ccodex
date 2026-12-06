@@ -83,6 +83,10 @@ describe("classifyInvocation", () => {
       .toEqual({ kind: "delegate" });
   });
 
+  it("delegates Desktop's startup OAuth helper to stock", () => {
+    expect(classifyInvocation(["app-server", "--startup-oauth"], config)).toEqual({ kind: "delegate" });
+  });
+
   it("delegates what only prints and exits: help, schema generation, any --print- option", () => {
     for (const args of [["generate-ts", "--out", "schemas"], ["generate-json-schema"], ["help"], ["--help"], ["-h"], ["--print-something-new"]]) {
       expect(classifyInvocation(["app-server", ...args], config)).toEqual({ kind: "delegate" });

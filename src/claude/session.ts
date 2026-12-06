@@ -13,7 +13,7 @@ import { startedTurn } from "../protocol/turnPagination.js";
 import {
   CODEX_MCP_TOOLS, codexMcpItem, tailCodexRollout, type CodexTurnContext,
 } from "./codexRollout.js";
-import { claudeContent, inputText, normalizeUserInput, promptItem, turnInput, userMessage } from "./inputMapper.js";
+import { claudeContent, heartbeatPrompt, inputText, normalizeUserInput, promptItem, turnInput, userMessage } from "./inputMapper.js";
 import { completedToolItem } from "./native/projector.js";
 import { ANSWER_CHARS, assistantBlockItemId, compactionItem, continuationTurnId } from "./native/ids.js";
 import { isNarration, messageText, readTranscriptRecords, type UserRecord } from "./native/records.js";
@@ -449,14 +449,18 @@ export class ClaudeSession {
     // Two processes writing one transcript fork it: whatever the other one writes next is lost to the chat.
     const owner = this.turn ? undefined : foreignOwner(this.host.config.claudeHome, this.threadId);
     if (owner) throw invalidRequest(`This chat is open in another Claude process (pid ${owner}): close it there or wait until it ends.`);
-    const input = turnInput(params);
+    const userInput = turnInput(params);
+    const heartbeat = userInput.length === 0 ? heartbeatPrompt(params) : undefined;
+    const input: UserInput[] = heartbeat === undefined ? userInput : [{ type: "text", text: heartbeat, text_elements: [] }];
     const goal = /^\/goal\s+(\S[\s\S]*)/u.exec(inputText(input))?.[1]!.trim();
     if (goal) this.goalObjective = goal === "clear" ? null : goal;
     const uuid: string = params.turnId ?? randomUUID();
     await this.applyTurnSettings(params);
     // Its message records the chat's own mode in the transcript.
     if (!this.settings.plan) this.host.gateway.meta.setPlan(this.threadId, null);
-    const content = await claudeContent(input, this.settings.cwd);
+    const content = heartbeat ?? await claudeContent(input, this.settings.cwd);
+    // The scheduler's saved task does not have the keyboard input's human provenance.
+    const message = userMessage(content, uuid, heartbeat === undefined ? undefined : { origin: undefined });
     // Desktop shows `/goal` messages itself.
     const hidden = typeof content === "string" && /^\/(?:compact|goal)(?:\s|$)/u.test(content);
     // Claude takes it as a prompt of its own, not into the turn that waits for its sub-agents.
@@ -465,7 +469,7 @@ export class ClaudeSession {
       // Claude folds a message sent mid-turn into the running turn, like a steer.
       this.pendingInputs.set(uuid, { input, clientId: params.clientUserMessageId ?? null, hidden });
       this.ensureQuery();
-      this.inbox!.push(userMessage(content, uuid));
+      this.inbox!.push(message);
       return startedTurn(this.liveTurn()!);
     }
     // Like stock's multi-agent mode message: in the thread once the mode changes.
@@ -477,7 +481,7 @@ export class ClaudeSession {
     // that answer names (Codex's iOS app shows the message twice otherwise). Claude gets the message only then.
     const turn = this.openTurn(uuid, input, params.clientUserMessageId ?? null, hidden, params.turnId !== undefined, () => {
       this.ensureQuery();
-      this.inbox!.push(userMessage(content, uuid));
+      this.inbox!.push(message);
     });
     return startedTurn(turn);
   }

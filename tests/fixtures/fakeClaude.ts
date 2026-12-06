@@ -262,7 +262,7 @@ async function* answer(prompt: Message, options: Message, transcript: Transcript
     yield* finish("");
     return;
   }
-  transcript.write({ type: "user", uuid, origin: { kind: "human" }, promptId: randomUUID(), permissionMode: options.permissionMode, message: { role: "user", content: prompt.message.content } });
+  transcript.write({ type: "user", uuid, origin: prompt.origin, promptId: randomUUID(), permissionMode: options.permissionMode, message: { role: "user", content: prompt.message.content } });
   let reply = fakeClaude.reply(text);
   // Like the CLI: a turn records the model it ran on, and plan mode runs a Haiku chat on Sonnet ("haiku plan upgrade").
   const model = String(options.model).includes("haiku") ? options.permissionMode === "plan" ? "claude-sonnet-5" : "claude-haiku-4-5-20251001" : "claude-opus-5-5";

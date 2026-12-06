@@ -99,6 +99,35 @@ describe("gateway (black box: fake stock + fake Claude)", () => {
     expect(list.data.map((row: any) => row.id)).toContain(threadId);
   });
 
+  it("delivers a Desktop heartbeat to Claude and projects it as an automation, live and in history", async () => {
+    const threadId = await claudeThread();
+    const heartbeat = "<heartbeat>\n  <automation_id>test-heartbeat</automation_id>\n  <current_time_iso>2026-12-06T12:45:00.000Z</current_time_iso>\n  <instructions>\nCheck the build.\n  </instructions>\n</heartbeat>\n";
+    const guidance = "Reply with a heartbeat decision of NOTIFY or DONT_NOTIFY.";
+    fakeClaude.reply = () => "<heartbeat><automation_id>test-heartbeat</automation_id><decision>DONT_NOTIFY</decision><message>Build pending.</message></heartbeat>";
+    const { turn } = await client.request("turn/start", {
+      threadId,
+      input: [],
+      turnTrigger: "automation_heartbeat_scheduled",
+      additionalContext: {
+        automation_run: { kind: "untrusted", value: heartbeat },
+        heartbeat_instructions: { kind: "application", value: guidance },
+      },
+    });
+    const done = await client.waitFor("turn/completed", (params) => params.turn.id === turn.id);
+    expect(done.turn.status).toBe("completed");
+    expect(fakeClaude.prompts.map((prompt) => prompt.text)).toEqual([
+      `<heartbeat_instructions>\n${guidance}\n</heartbeat_instructions>\n\n${heartbeat}`,
+    ]);
+    // Desktop renders this legacy output as a heartbeat card when the original turn/start params are unavailable.
+    const shown = { type: "functionCallOutput", id: turn.id, name: "automation_update", namespace: "codex_app", output: heartbeat };
+    expect(client.notifications("item/completed", threadId).map((notification) => notification.params.item)
+      .filter((item) => item.type !== "agentMessage")).toEqual([shown]);
+    const { thread } = await client.request("thread/read", { threadId, includeTurns: true });
+    expect(thread.turns[0].items[0]).toEqual(shown);
+    const { data } = await client.request("thread/turns/list", { threadId, itemsView: "summary" });
+    expect(data[0].items[0]).toEqual(shown);
+  });
+
   it("gives Claude a message another thread sent (Desktop's send_message_to_thread: no input, the message as the turn's tool output), shown as stock shows it, live and in history", async () => {
     const threadId = await claudeThread();
     const message = "<codex_delegation>\n  <source_thread_id>01a0a0a4-30bb-7e10-a3ac-a3a839ea2640</source_thread_id>\n  <input>deploy is done</input>\n</codex_delegation>";
