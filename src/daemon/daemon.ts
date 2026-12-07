@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { createConnection } from "node:net";
 import { join, resolve } from "node:path";
-import { codexVersion, stockCodex, type Config } from "../config.js";
+import { codexVersion, desktopNode, stockCodex, type Config } from "../config.js";
 import type { DaemonCommand } from "../cli/args.js";
 import { probeAppServer, type ProbeInfo } from "./probe.js";
 import {
@@ -183,6 +183,7 @@ class HybridDaemon {
       desktop: this.desktop,
       app: this.app,
       stockConfigOverrides: this.stockConfigOverrides,
+      node: desktopNode(),
     });
     const record = reconcileManagedProcess(this.paths.pidFile);
     if (!record || record.pid !== pid) throw new Error(`managed app server ${pid} lost daemon ownership during startup`);
@@ -215,6 +216,8 @@ class HybridDaemon {
     let failure: unknown;
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const managed = reconcileManagedProcess(this.paths.pidFile);
+      // A restart from a terminal or a script keeps what the App started its gateway with; a frontend brings its own.
+      this.stockConfigOverrides ??= managed?.stockConfigOverrides;
       if (managed) {
         if (this.ownsSocket(managed)) await stopManagedProcess(this.paths.pidFile, managed);
         else await killManagedProcess(this.paths.pidFile, managed);

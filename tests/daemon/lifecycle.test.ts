@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, st
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "../../src/config.js";
 import { testConfig } from "../fixtures/config.js";
 import { runDaemonCommand } from "../../src/daemon/daemon.js";
@@ -11,6 +11,13 @@ import { socketOwnerPids } from "../../src/daemon/ownership.js";
 import { probeAppServer } from "../../src/daemon/probe.js";
 import { stopManagedProcess, withGatewayStartupFence } from "../../src/daemon/supervisor.js";
 import { prepareUnixSocket } from "../../src/gateway/socket.js";
+
+// The Codex App's own Node on this machine, as the gateway looks it up (none unless a test sets one).
+const appNode = vi.hoisted(() => ({ path: undefined as string | undefined }));
+vi.mock("../../src/config.js", async (importOriginal) => ({
+  ...await importOriginal<typeof import("../../src/config.js")>(),
+  desktopNode: () => appNode.path,
+}));
 
 const fixture = resolve("tests/fixtures/fakeDaemonGateway.mjs");
 const unmanagedFixture = resolve("tests/fixtures/fakeUnmanagedGateway.mjs");
@@ -59,6 +66,7 @@ afterEach(async () => {
   for (const pid of external.splice(0)) {
     try { process.kill(pid, "SIGTERM"); } catch { /* already stopped */ }
   }
+  appNode.path = undefined;
   process.env = { ...originalEnv };
   for (const path of temporary.splice(0)) rmSync(path, { recursive: true, force: true });
 });
@@ -100,6 +108,28 @@ describe("npm-backed hybrid daemon lifecycle", () => {
     expect(JSON.parse(readFileSync(record, "utf8")).args).toEqual([
       "-c", appToolsOverride, "app-server", "--listen", "unix://",
     ]);
+  }, 20_000);
+
+  it("runs the gateway on the Codex App's own Node and keeps the App's tools configuration across a restart from elsewhere", async () => {
+    const { config, home, record } = harness();
+    // The App's tools pipe takes only processes signed as the App is: a restart from a script on another Node
+    // (a terminal's, Homebrew's) must not move the gateway off the App's Node or drop the codex_app switch.
+    const node = join(dirname(home), "cua_node");
+    writeFileSync(node, `#!/bin/sh\nFAKE_GATEWAY_NODE=app exec '${process.execPath}' "$@"\n`, { mode: 0o700 });
+    appNode.path = node;
+    const appToolsOverride = "plugins.codex-app-tools@openai-bundled.mcp_servers.codex_app.enabled=true";
+    const launches = () => readFileSync(record, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { args: string[]; node?: string });
+    await runDaemonCommand(config, { command: "start", remoteControl: false, app: true, stockConfigOverrides: [appToolsOverride] }, fixture);
+    await runDaemonCommand(config, { command: "restart", remoteControl: false }, fixture);
+
+    expect(launches()).toHaveLength(2);
+    for (const launch of launches()) {
+      expect(launch.node).toBe("app");
+      expect(launch.args).toEqual(["-c", appToolsOverride, "app-server", "--listen", "unix://"]);
+    }
+    // A frontend that brings its own (here none: the App turned the tools off) is not overridden.
+    await runDaemonCommand(config, { command: "restart", remoteControl: false, app: true, stockConfigOverrides: [] }, fixture);
+    expect(launches().at(-1)!.args).toEqual(["app-server", "--listen", "unix://"]);
   }, 20_000);
 
   it("matches Codex 0.153.3 wire shapes and cleans the detached process group", async () => {

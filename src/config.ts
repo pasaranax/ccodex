@@ -149,6 +149,15 @@ export function desktopCodex(): string | undefined {
   return [...apps, "/usr/lib/chatgpt/resources/codex-cli/bin/codex", "/usr/lib/chatgpt/resources/codex"].find((path) => existsSync(path));
 }
 
+/**
+ * The Codex App's own Node (macOS): the App's tools pipe (chats' codex_app tools, Browser Use) takes only processes
+ * signed as the App is, so the gateway runs on it whichever Node started or restarted it (as the codex shim does).
+ */
+export function desktopNode(): string | undefined {
+  return ["/Applications/ChatGPT.app", join(homedir(), "Applications", "ChatGPT.app")]
+    .map((app) => join(app, "Contents", "Resources", "cua_node", "bin", "node")).find((path) => existsSync(path));
+}
+
 const execFileAsync = promisify(execFile);
 
 /** A codex's version (`codex-cli 0.164.0` → `0.164.0`); undefined when it gives none. */

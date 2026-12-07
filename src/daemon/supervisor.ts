@@ -36,6 +36,8 @@ export interface PidRecord {
   readonly wrapperPath?: string;
   /** The Desktop launch whose frontend started the daemon (see `DaemonInvocation.desktop`). */
   readonly desktop?: string;
+  /** The `-c` overrides it runs stock with (the App's codex_app switch): a restart from elsewhere keeps them. */
+  readonly stockConfigOverrides?: readonly string[];
 }
 
 interface LockOwner extends PidRecord {
@@ -100,6 +102,8 @@ function parseRecord(contents: string): PidRecord {
     !Number.isInteger(value.pid)
     || typeof value.processStartTime !== "string"
     || (value.wrapperPath !== undefined && typeof value.wrapperPath !== "string")
+    || (value.stockConfigOverrides !== undefined
+      && !(Array.isArray(value.stockConfigOverrides) && value.stockConfigOverrides.every((item) => typeof item === "string")))
   ) {
     throw new Error("invalid pid record");
   }
@@ -214,6 +218,7 @@ export async function publishDaemonChildRecord(): Promise<() => void> {
     ...(process.platform === "linux" ? { processIdentity: linuxIdentity(process.pid) } : {}),
     ...(reservation.wrapperPath ? { wrapperPath: reservation.wrapperPath } : {}),
     ...(reservation.desktop ? { desktop: reservation.desktop } : {}),
+    ...(reservation.stockConfigOverrides?.length ? { stockConfigOverrides: reservation.stockConfigOverrides } : {}),
   };
   atomicWrite(pidFile, record);
   delete process.env[CHILD_PID_FILE];
@@ -229,6 +234,8 @@ export async function spawnDetachedGateway(options: {
   readonly desktop?: string;
   readonly app?: boolean;
   readonly stockConfigOverrides?: readonly string[];
+  /** The Node it runs on (the App's own on macOS); the caller's when unset. */
+  readonly node?: string;
 }): Promise<number> {
   const token = randomUUID();
   const reservation = {
@@ -236,7 +243,9 @@ export async function spawnDetachedGateway(options: {
     processStartTime: `starting:${token}`,
     wrapperPath: options.wrapperPath,
     ...(options.desktop ? { desktop: options.desktop } : {}),
+    ...(options.stockConfigOverrides?.length ? { stockConfigOverrides: options.stockConfigOverrides } : {}),
   };
+  const node = options.node ?? process.execPath;
   atomicWrite(options.pidFile, reservation);
   mkdirSync(dirname(options.stderrLog), { recursive: true, mode: 0o700 });
   const stderr = openSync(options.stderrLog, "w", 0o600);
@@ -249,6 +258,8 @@ export async function spawnDetachedGateway(options: {
   args.push("--listen", "unix://");
   const env = {
     ...process.env,
+    // As the shim does: the caller's Node stays on PATH (codex and tools npm installed beside it).
+    ...(node === process.execPath ? {} : { PATH: `${process.env.PATH ?? ""}:${dirname(process.execPath)}` }),
     [CHILD_PID_FILE]: options.pidFile,
     [CHILD_TOKEN]: token,
     ...(options.remoteControlEnabled ? {} : { [REMOTE_CONTROL_DISABLED]: "1" }),
@@ -257,7 +268,7 @@ export async function spawnDetachedGateway(options: {
   let child;
   let spawnError: Error | undefined;
   try {
-    child = spawn(process.execPath, args, { detached: true, env, stdio: ["ignore", "ignore", stderr] });
+    child = spawn(node, args, { detached: true, env, stdio: ["ignore", "ignore", stderr] });
   } catch (error) {
     closeSync(stderr);
     removeRecord(options.pidFile, reservation);

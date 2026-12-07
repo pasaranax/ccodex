@@ -28,6 +28,7 @@ writeFileSync(published, JSON.stringify({
   processStartTime: processStartTime(process.pid),
   wrapperPath: reservation.wrapperPath,
   desktop: reservation.desktop,
+  stockConfigOverrides: reservation.stockConfigOverrides,
 }), { mode: 0o600 });
 renameSync(published, pidFile);
 chmodSync(pidFile, 0o600);
@@ -58,7 +59,7 @@ if (process.env.FAKE_DAEMON_HANDOFF === "1" && !existsSync(handoffComplete)) {
 }
 
 const sleeper = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
-if (recordPath) appendFileSync(recordPath, `${JSON.stringify({ pid: process.pid, childPid: sleeper.pid, args: process.argv.slice(2) })}\n`);
+if (recordPath) appendFileSync(recordPath, `${JSON.stringify({ pid: process.pid, childPid: sleeper.pid, args: process.argv.slice(2), node: process.env.FAKE_GATEWAY_NODE })}\n`);
 
 const socketPath = process.env.CODEX_HYBRID_SOCKET;
 if (!socketPath) throw new Error("missing fake gateway socket");
