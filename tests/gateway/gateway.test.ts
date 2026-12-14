@@ -1857,6 +1857,20 @@ describe("gateway (black box: fake stock + fake Claude)", () => {
     expect(client.notifications("item/completed", threadId).some((message) => message.params.item.text === "gpt: third")).toBe(true);
   });
 
+  it("reads a switched chat by its GPT backend's id, the id Desktop's codex_app tools get for their calling chat", async () => {
+    const threadId = await claudeThread();
+    await client.turn(threadId, "first");
+    await client.turn(threadId, "second", { model: "gpt-6-luna" });
+    const backendId: string = JSON.parse(readFileSync(join(gateway.config.dataDir, "meta.json"), "utf8")).lineages[threadId][1].threadId;
+    const chat = (await client.request("thread/read", { threadId, includeTurns: false })).thread;
+    // The chat, named by its public id as every frame names it.
+    expect((await client.request("thread/read", { threadId: backendId, includeTurns: false })).thread).toEqual(chat);
+    expect(client.notifications("thread/deleted")).toEqual([]);
+    // Anything else on the backend's id is still a row Desktop kept of it: gone, and the chat untouched.
+    await expect(client.request("thread/archive", { threadId: backendId })).rejects.toThrow(`no rollout found for thread id ${backendId}`);
+    expect((await client.request("thread/read", { threadId, includeTurns: false })).thread).toEqual(chat);
+  });
+
   it("passes stock's answer for a thread stock has nothing of, and only it (a side chat after a reconnect)", async () => {
     const gone = "01a0ceaa-ef3d-7019-80b2-19d560371ee6";
     await expect(client.request("thread/resume", { threadId: gone })).rejects.toThrow(`no rollout found for thread id ${gone}`);

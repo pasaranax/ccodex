@@ -187,6 +187,10 @@ export class Gateway {
       return (conn, p) => this.claude.handle(conn, method, p);
     }
     if (!threadId) return undefined;
+    // Desktop's codex_app tools name their calling chat by the id stock gives them, a switched chat's current backend's,
+    // and read it before they run: it reads as the chat (as every frame names it). Anything else on it is a kept row's.
+    const chatId = method === "thread/read" ? this.meta.rewrites.get(threadId) : undefined;
+    if (chatId) return (conn, p) => this.threadRequest(conn, method, { ...p, threadId: chatId });
     // A row a client kept from a backend's announcement or listing: gone, as stock says. Only the deletion news drops
     // it from Desktop's thread catalog, which otherwise never forgets a remote host's thread. The news verbatim: rewritten,
     // it would be about the public thread.
