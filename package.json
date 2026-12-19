@@ -1,6 +1,6 @@
 {
   "name": "@pasaranax/ccodex",
-  "version": "0.5.24-pasaranax.7",
+  "version": "0.5.24-pasaranax.8",
   "description": "Personal CCodex fork with native MCP, model discovery, macOS Node, and daemon recovery fixes.",
   "homepage": "https://github.com/pasaranax/ccodex#readme",
   "repository": {
@@ -31,6 +31,7 @@
     "scripts/install.sh",
     "scripts/uninstall.sh",
     "scripts/install-claude-stack.sh",
+    "scripts/codex-wrapper-mode.mjs",
     "agents/*.md",
     "instructions/*.md",
     "examples/config.toml",
@@ -66,9 +67,9 @@
     "ws": "8.21.0"
   },
   "optionalDependencies": {
-    "@pasaranax/ccodex-relay-darwin-arm64": "0.5.24-pasaranax.7",
-    "@pasaranax/ccodex-relay-linux-arm64-gnu": "0.5.24-pasaranax.7",
-    "@pasaranax/ccodex-relay-linux-x64-gnu": "0.5.24-pasaranax.7"
+    "@pasaranax/ccodex-relay-darwin-arm64": "0.5.24-pasaranax.8",
+    "@pasaranax/ccodex-relay-linux-arm64-gnu": "0.5.24-pasaranax.8",
+    "@pasaranax/ccodex-relay-linux-x64-gnu": "0.5.24-pasaranax.8"
   },
   "devDependencies": {
     "@openai/codex": "0.156.0",

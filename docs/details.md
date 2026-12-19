@@ -47,6 +47,10 @@ releases on that base.
   Claude process has a chat open, the App can't start a turn in it.
 - **Claude can delegate to Codex** through the `codex-wrapper` agent that setup installs;
   what Codex does streams into the Claude chat.
+  Codex gets the delegating Claude's access, or less if asked: full access in `bypassPermissions`,
+  workspace writes with Codex's automatic reviewer in `auto`, workspace writes without escalation in
+  `default`, `acceptEdits` and `dontAsk`, and read-only in plan mode. A hook installed beside the agent
+  (`~/.claude/hooks/codex-wrapper-mode.mjs`) denies any other Codex call.
 - **GPT can request an independent Claude review** through `mcp__ccodex_review__review_commit`.
   Pass the Git worktree's absolute `cwd` and a commit SHA. The tool defaults to Opus at
   high effort and accepts an explicit `model` and optional review `instructions`.
@@ -99,7 +103,8 @@ mcp-server`, removed from Codex in `0.154`, is served by CCodex on top of `codex
   App's `codex_app` switch.
 - Claude Code: sets `cleanupPeriodDays: 36500` in `~/.claude/settings.json` when unset
   (Claude deletes transcripts older than 30 days by default, and with them your Claude
-  chats), and installs the `codex-wrapper` agent and the `codex` MCP server (user scope).
+  chats), and installs the `codex-wrapper` agent with its permission hook and the `codex` MCP
+  server (user scope).
 - Never restarts a running gateway: a new version takes over after
   `codex app-server daemon restart`.
 

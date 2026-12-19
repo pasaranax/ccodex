@@ -6,9 +6,27 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 CLAUDE_DIR=${CLAUDE_DIR:-"$HOME/.claude"}
 
-mkdir -p "$CLAUDE_DIR/agents"
+mkdir -p "$CLAUDE_DIR/agents" "$CLAUDE_DIR/hooks"
 
-cp "$ROOT/agents/codex-wrapper.md" "$CLAUDE_DIR/agents/codex-wrapper.md"
+# The agent's hook gives Codex the caller's access. Its command names this Node and the installed hook; paths go through
+# the environment and JSON, never through sed or the shell, since they may hold spaces, quotes, & or #.
+cp "$ROOT/scripts/codex-wrapper-mode.mjs" "$CLAUDE_DIR/hooks/codex-wrapper-mode.mjs"
+CCODEX_AGENT_SOURCE="$ROOT/agents/codex-wrapper.md" CCODEX_AGENT_TARGET="$CLAUDE_DIR/agents/codex-wrapper.md" \
+CCODEX_HOOK_PATH="$CLAUDE_DIR/hooks/codex-wrapper-mode.mjs" node --input-type=module <<'NODE'
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+
+const { CCODEX_AGENT_SOURCE: source, CCODEX_AGENT_TARGET: target, CCODEX_HOOK_PATH: hook } = process.env;
+const shell = (value) => `'${value.replaceAll("'", "'\\''")}'`;
+// The shipped command refuses every call; a failing hook (no Node, a crash) exits 2, which blocks the call too.
+const command = `node=${shell(process.execPath)}; [ -x "$node" ] || node=node; "$node" ${shell(hook)} || exit 2`;
+const shipped = /^(\s*command: )"echo 'codex-wrapper: its permission hook is not installed[^\n]*$/gmu;
+const agent = readFileSync(source, "utf8");
+const installed = agent.replace(shipped, (_line, key) => `${key}${JSON.stringify(command)}`);
+if (installed === agent || (agent.match(shipped) ?? []).length !== 2) throw new Error(`codex-wrapper hook commands not found in ${source}`);
+const temporaryPath = `${target}.${process.pid}.tmp`;
+writeFileSync(temporaryPath, installed);
+renameSync(temporaryPath, target);
+NODE
 echo "installed agent: codex-wrapper -> $CLAUDE_DIR/agents/codex-wrapper.md"
 
 # CCodex up to 0.5.1 installed this skill.
